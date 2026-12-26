@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Souvenir : réglages</title>
+<style>
+:root { --wood: #2b1a10; --panel: #3b2416; --cream: #f4e6c8; --soft: #d3bd95; --brass: #e0a94a; --ok: #a5d08a; --bad: #ffab91; --line: #6b4a30; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--wood); color: var(--cream); font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 30rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+h1 { font: 600 1.9rem/1.2 Georgia, serif; margin: 0 0 .25rem; color: var(--brass); }
+h2 { font: 600 1.2rem/1.3 Georgia, serif; margin: 0 0 .75rem; }
+p { margin: .25rem 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1rem; margin-top: 1rem; }
+[hidden] { display: none !important; }
+.soft { color: var(--soft); font-size: .95rem; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+.state { font-size: 1.25rem; font-weight: 600; }
+button, input { font: inherit; min-height: 48px; border-radius: 10px; width: 100%; }
+button { border: 1px solid var(--brass); background: transparent; color: var(--cream); padding: .5rem 1rem; cursor: pointer; }
+button.main { background: var(--brass); color: #241408; font-weight: 700; }
+button:disabled { opacity: .55; cursor: default; }
+input { border: 1px solid var(--soft); background: #20120a; color: var(--cream); padding: .5rem .75rem; }
+:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
+label { display: block; margin: .9rem 0 .25rem; }
+.check { display: flex; align-items: center; gap: .6rem; min-height: 44px; margin: .25rem 0; }
+.check input { width: 22px; min-height: 22px; }
+form button, #scan { margin-top: .75rem; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .6rem 0; }
+li small { display: block; color: var(--ok); }
+li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px solid var(--line); } li button { width: auto; }
+#near { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; } #near button { width: auto; overflow-wrap: anywhere; }
+#leave { margin: .5rem 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Radio Souvenir</h1>
+<p id="intro" class="soft">Voir ce que fait l'enregistreur et choisir son Wi-Fi, par Bluetooth.</p>
+<p id="notice" class="bad" role="alert"></p>
+<button id="connect" class="main" type="button">Se connecter à l'enregistreur</button>
+
+<div id="panel" hidden>
+  <section aria-live="polite">
+    <h2>En ce moment</h2>
+    <p id="recording" class="state"></p>
+    <p id="wifi"></p>
+    <p id="upload"></p>
+    <p id="problem" class="bad"></p>
+    <button id="leave" type="button" hidden>Se déconnecter et lancer l'envoi</button>
+    <p id="last" class="soft"></p>
+  </section>
+
+  <section>
+    <h2>Réseaux mémorisés</h2>
+    <p class="soft">Les messages partent quand l'enregistreur s'allume près du réseau d'envoi.</p>
+    <p id="none" class="soft" hidden>Aucun réseau. Ajoute le premier ci-dessous.</p>
+    <ul id="saved"></ul>
+  </section>
+
+  <section>
+    <h2>Ajouter un réseau</h2>
+    <form id="add">
+      <label for="code">Code de l'enregistreur</label>
+      <input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="8" required aria-describedby="codeHelp">
+      <p id="codeHelp" class="soft">8 lettres et chiffres, propres à cet appareil.</p>
+      <button id="scan" type="button">Chercher les réseaux autour</button>
+      <div id="near"></div>
+      <label for="ssid">Nom du réseau</label>
+      <input id="ssid" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
+      <label for="password">Mot de passe</label>
+      <input id="password" type="password" autocomplete="off" maxlength="63">
+      <label class="check"><input id="show" type="checkbox"> Afficher le mot de passe</label>
+      <button id="save" class="main" type="submit">Enregistrer ce réseau</button>
+    </form>
+    <p id="result" role="status"></p>
+  </section>
+</div>
+</main>
+<script>
+// Same identifiers as bluetooth_panel.cpp.
+const uuid = n => `7a1e000${n}-5c0b-4b7e-9d52-3f6a1c8e2b40`;
+const $ = id => document.getElementById(id);
+const REPLIES = {
+  code: "Ce code n'est pas le bon. Vérifie les 8 caractères.",
+  bad: "Nom ou mot de passe non valable. Un mot de passe Wi-Fi a de 8 à 63 caractères.",
+  busy: "L'enregistreur est occupé. Réessaie dans quelques secondes.",
+};
+let device, statusValue, networksValue, commandValue;
+let queue = Promise.resolve();
+let leaving = false, status = {}, lists = {}, savedShown = "", nearShown = "";
+
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const say = (text, bad) => { $("result").textContent = text; $("result").className = bad ? "bad" : "ok"; };
+
+// Bluetooth accepts one operation at a time.
+function inTurn(action) {
+  const run = queue.then(action);
+  queue = run.catch(() => {});
+  return run;
+}
+const readJson = async value => JSON.parse(new TextDecoder().decode(await inTurn(() => value.readValue())));
+
+function showStatus() {
+  const minutes = Math.floor(status.sec / 60), seconds = String(status.sec % 60).padStart(2, "0");
+  $("recording").textContent = status.rec ? `Enregistrement en cours, ${minutes}:${seconds}` : "Au repos, prêt à enregistrer";
+  const wifi = {
+    connected: `Wi-Fi connecté à ${status.net}`,
+    searching: status.net ? `Connexion à ${status.net}…` : "Recherche d'un réseau connu…",
+    failed: status.net ? `Wi-Fi non connecté. ${status.net} : ${status.why}` : `Wi-Fi non connecté : ${status.why}`,
+    away: `${status.home} n'est pas à portée. Les messages restent sur la carte.`,
+    off: status.rec ? "Wi-Fi coupé pendant l'enregistrement" : "Wi-Fi en veille jusqu'au prochain allumage",
+  };
+  $("wifi").textContent = wifi[status.wifi] || "";
+  $("wifi").className = { connected: "ok", failed: "bad" }[status.wifi] || "";
+  // Bluetooth and the link to Drive do not fit in the memory of the board together.
+  const waiting = status.wait === 1 ? "1 message à envoyer" : `${status.wait} messages à envoyer`;
+  const ready = status.due && status.wait > 0 && status.wifi === "connected" && status.net === status.home && !status.rec;
+  const when = ready ? "L'envoi démarre quand tu quittes cette page."
+    : !status.home ? "Choisis d'abord un réseau d'envoi."
+    : status.due ? `Envoi dès que ${status.home} est à portée.` : `Envoi au prochain allumage près de ${status.home}.`;
+  $("upload").textContent = status.wait ? `${waiting}. ${when}` : "Tout est envoyé.";
+  $("leave").hidden = !ready;
+  $("problem").textContent = status.err ? `Dernier essai d'envoi : ${status.err}` : "";
+  $("last").textContent = status.last ? `Dernier fichier arrivé sur Drive : ${status.last}` : "";
+}
+
+function showLists() {
+  const shown = JSON.stringify([lists.saved, status.home]);
+  if (shown !== savedShown) {
+    savedShown = shown;
+    $("none").hidden = lists.saved.length > 0;
+    $("saved").replaceChildren(...lists.saved.map(name => {
+      const item = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+      label.textContent = name;
+      button.textContent = "Oublier";
+      button.type = "button";
+      button.setAttribute("aria-label", `Oublier ${name}`);
+      button.onclick = () => forget(button, name);
+      if (name === status.home) {
+        const mark = document.createElement("small");
+        mark.textContent = "Réseau d'envoi";
+        label.append(mark);
+        item.append(label, button);
+      } else {
+        const choose = document.createElement("button");
+        choose.textContent = "Choisir pour l'envoi";
+        choose.type = "button";
+        choose.setAttribute("aria-label", `Choisir ${name} pour l'envoi`);
+        choose.onclick = () => prefer(choose, name);
+        item.append(label, choose, button);
+      }
+      return item;
+    }));
+  }
+  if (JSON.stringify(lists.near) !== nearShown) {
+    nearShown = JSON.stringify(lists.near);
+    $("near").replaceChildren(...lists.near.map(name => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.onclick = () => { $("ssid").value = name; $("password").focus(); };
+      return button;
+    }));
+  }
+}
+
+async function refresh() {
+  status = await readJson(statusValue);
+  showStatus();
+  lists = await readJson(networksValue);
+  showLists();
+}
+
+// Same steps as createCommandKey() and onCommand() in bluetooth_panel.cpp.
+async function encrypt(code, text) {
+  const bytes = value => new TextEncoder().encode(value);
+  const base = await crypto.subtle.importKey("raw", bytes(code), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: bytes(status.salt), iterations: 10000 },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes(text));
+  return new Uint8Array([...iv, ...new Uint8Array(sealed)]);
+}
+
+// Sends one command and waits for the answer of the recorder.
+async function send(name, ssid = "", password = "") {
+  const code = $("code").value.trim().toLowerCase();
+  if (code.length !== 8) {
+    $("code").focus();
+    say("Entre d'abord les 8 caractères du code de l'enregistreur.", true);
+    return false;
+  }
+  try {
+    const { ask } = await readJson(statusValue);
+    const bytes = await encrypt(code, [ask, name, ssid, password].join("\n"));
+    await inTurn(() => commandValue.writeValueWithResponse(bytes));
+    for (let tries = 0; tries < 10; tries++) {
+      await wait(500);
+      const answer = await readJson(statusValue);
+      if (answer.ask !== ask) {
+        if (answer.reply === "ok") return true;
+        say(REPLIES[answer.reply] || "L'enregistreur a refusé.", true);
+        return false;
+      }
+    }
+    say("L'enregistreur n'a pas répondu. Réessaie.", true);
+  } catch (error) {
+    console.error(error);
+    say("La demande n'est pas partie. Rapproche-toi de l'enregistreur et réessaie.", true);
+  }
+  return false;
+}
+
+async function busy(button, text, action) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = text;
+  try { await action(); } finally { button.disabled = false; button.textContent = label; }
+}
+
+async function prefer(button, name) {
+  button.disabled = true;
+  if (await send("prefer", name)) say(`Les messages partiront quand l'enregistreur s'allume près de ${name}.`);
+  button.disabled = false;
+}
+
+async function forget(button, name) {
+  if (!button.dataset.sure) {
+    button.dataset.sure = "yes";
+    button.textContent = "Oui, oublier";
+    setTimeout(() => { delete button.dataset.sure; button.textContent = "Oublier"; }, 4000);
+    return;
+  }
+  button.disabled = true;
+  if (await send("forget", name)) say(`${name} est oublié.`);
+  button.disabled = false;
+}
+
+$("scan").onclick = () => busy($("scan"), "Recherche…", async () => {
+  const before = lists.n;
+  say("");
+  if (!await send("scan")) return;
+  for (let tries = 0; tries < 15 && lists.n === before; tries++) await wait(1000);
+  if (lists.n === before) say("La recherche n'a pas abouti. Un enregistrement est peut-être en cours.", true);
+  else say(lists.near.length ? "Choisis un réseau, puis entre son mot de passe." : "Aucun réseau trouvé.", !lists.near.length);
+});
+
+$("add").onsubmit = event => {
+  event.preventDefault();
+  busy($("save"), "Connexion en cours…", async () => {
+    const ssid = $("ssid").value.trim();
+    say("");
+    if (!await send("add", ssid, $("password").value)) return;
+    for (let tries = 0; tries < 25; tries++) {
+      await wait(1000);
+      if (status.net !== ssid) continue;
+      if (status.wifi === "connected") {
+        $("password").value = "";
+        return say(`Connecté à ${ssid}. Le réseau est mémorisé.`);
+      }
+      // The first seconds may still show the previous attempt.
+      if (status.wifi === "failed" && tries >= 3) return say(`${ssid} est mémorisé, mais la connexion a échoué : ${status.why}.`, true);
+    }
+    say(`${ssid} est mémorisé. La connexion n'est pas encore confirmée.`, true);
+  });
+};
+$("show").onchange = () => { $("password").type = $("show").checked ? "text" : "password"; };
+
+function disconnected() {
+  if ($("panel").hidden) return;  // the connection attempt reports its own failure
+  $("panel").hidden = true;
+  $("connect").hidden = false;
+  $("notice").textContent = leaving
+    ? "L'envoi commence. L'enregistreur redevient visible en Bluetooth quand il a fini."
+    : "La liaison Bluetooth est coupée. Reconnecte-toi.";
+  leaving = false;
+}
+$("leave").onclick = () => { leaving = true; device.gatt.disconnect(); };
+
+// The first connection often fails while the board also uses its Wi-Fi.
+async function openService() {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await (await device.gatt.connect()).getPrimaryService(uuid(1));
+    } catch (error) {
+      device.gatt.disconnect();
+      if (attempt === 4) throw error;
+      $("connect").textContent = `Connexion… essai ${attempt + 1} sur 4`;
+      await wait(1000);
+    }
+  }
+}
+
+$("connect").onclick = () => busy($("connect"), "Connexion…", async () => {
+  $("notice").textContent = "";
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: "Radio Souvenir" }, { services: [uuid(1)] }],
+      optionalServices: [uuid(1)],
+    });
+  } catch (error) {
+    if (error.name !== "NotFoundError") console.error(error);
+    $("notice").textContent = "Aucun enregistreur choisi. Vérifie qu'il est allumé et que le Bluetooth est activé ici. Pendant un enregistrement ou un envoi, il n'apparaît pas.";
+    return;
+  }
+  try {
+    device.addEventListener("gattserverdisconnected", disconnected);
+    const service = await openService();
+    statusValue = await service.getCharacteristic(uuid(2));
+    networksValue = await service.getCharacteristic(uuid(3));
+    commandValue = await service.getCharacteristic(uuid(4));
+    await refresh();
+    $("notice").textContent = "";
+    $("connect").hidden = true;
+    $("panel").hidden = false;
+    poll();
+  } catch (error) {
+    console.error(error);
+    device.gatt.disconnect();
+    $("notice").textContent = "La connexion a échoué. Rapproche-toi de l'enregistreur et réessaie.";
+  }
+});
+
+async function poll() {
+  while (device.gatt.connected) {
+    await wait(1000);
+    try { await refresh(); } catch (error) { console.error(error); }
+  }
+}
+
+if (!navigator.bluetooth) {
+  $("connect").disabled = true;
+  $("notice").textContent = "Ce navigateur ne gère pas le Bluetooth. Ouvre cette page avec Chrome, sur Android ou sur un ordinateur.";
+}
+</script>
+</body>
+</html>
