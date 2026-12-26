@@ -78,6 +78,13 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
     </form>
     <p id="result" role="status"></p>
   </section>
+
+  <section id="control" hidden>
+    <h2>Commande d'enregistrement</h2>
+    <p id="controlNow"></p>
+    <button id="controlChange" type="button"></button>
+    <p id="controlResult" role="status"></p>
+  </section>
 </div>
 </main>
 <script>
@@ -128,6 +135,30 @@ function showStatus() {
   $("last").textContent = status.last ? `Dernier fichier arrivé sur Drive : ${status.last}` : "";
 }
 
+// An older recorder does not know this setting.
+function showControl() {
+  $("control").hidden = status.sw === undefined;
+  $("controlNow").textContent = status.sw
+    ? "L'interrupteur lance et arrête l'enregistrement. Le bouton BOOT peut le mettre en pause."
+    : "Le bouton BOOT lance et arrête l'enregistrement. L'interrupteur est ignoré.";
+  if (!$("controlChange").disabled) $("controlChange").textContent = status.sw ? "Utiliser le bouton BOOT" : "Utiliser l'interrupteur";
+}
+
+$("controlChange").onclick = async () => {
+  const useSwitch = !status.sw, button = $("controlChange"), answer = $("controlResult");
+  answer.textContent = "";
+  button.disabled = true;
+  button.textContent = "Changement…";
+  const done = await send("control", useSwitch ? "switch" : "boot");
+  button.disabled = false;
+  answer.className = done ? "ok" : "bad";
+  answer.textContent = done
+    ? (useSwitch ? "C'est réglé. Bouge l'interrupteur pour lancer un enregistrement." : "C'est réglé. Appuie sur BOOT pour lancer un enregistrement.")
+    : $("result").textContent;
+  if (done) status.sw = useSwitch;
+  showControl();
+};
+
 function showLists() {
   const shown = JSON.stringify([lists.saved, status.home]);
   if (shown !== savedShown) {
@@ -171,6 +202,7 @@ function showLists() {
 async function refresh() {
   status = await readJson(statusValue);
   showStatus();
+  showControl();
   lists = await readJson(networksValue);
   showLists();
 }
