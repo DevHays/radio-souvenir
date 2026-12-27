@@ -33,6 +33,11 @@ li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; pad
 li small { display: block; color: var(--ok); }
 li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px solid var(--line); } li button { width: auto; }
 #near { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; } #near button { width: auto; overflow-wrap: anywhere; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 0 1rem; margin-top: 1rem; }
+details[open] { padding-bottom: 1rem; }
+summary { font: 600 1.2rem/1.3 Georgia, serif; padding: .9rem 0; cursor: pointer; }
+ol { margin: 0; padding-left: 1.4rem; } ol li { display: list-item; padding: .2rem 0; } ol li + li { border: 0; }
 dl { margin: 0; } dt { font-weight: 600; margin-top: .75rem; } dd { margin: 0; color: var(--soft); }
 #controlFix { margin-top: .75rem; }
 #leave { margin: .5rem 0; }
@@ -44,6 +49,42 @@ dl { margin: 0; } dt { font-weight: 600; margin-top: .75rem; } dd { margin: 0; c
 <p id="intro" class="soft">Voir ce que fait l'enregistreur et choisir son Wi-Fi, par Bluetooth.</p>
 <p id="notice" class="bad" role="alert"></p>
 <button id="connect" class="main" type="button">Se connecter à l'enregistreur</button>
+
+<details id="guide" open>
+  <summary>Mode d'emploi</summary>
+  <h3>Enregistrer un message</h3>
+  <ol>
+    <li>Allume l'enregistreur et attends les deux clignotements lents.</li>
+    <li>Décroche le téléphone. Le voyant clignote une fois par seconde : parle.</li>
+    <li>Raccroche. Le voyant reste allumé 2 secondes : le message est gardé.</li>
+  </ol>
+  <p class="soft">Si le bouton BOOT est choisi dans les réglages, un appui lance l'enregistrement et un autre l'arrête.</p>
+  <h3>Envoyer les messages</h3>
+  <p>Ils partent tout seuls quand le réseau Wi-Fi d'envoi est à portée : à l'allumage, ou aussi après chaque message, selon le réglage. Laisse l'enregistreur allumé jusqu'à la fin de l'envoi. Sans réseau, ils restent sur la carte et partent plus tard.</p>
+  <h3>Que veut dire le voyant bleu ?</h3>
+  <dl>
+    <dt>Deux clignotements lents à l'allumage</dt><dd>La carte microSD et le micro répondent.</dd>
+    <dt>Un éclair très court toutes les 5 secondes</dt><dd>Prêt à enregistrer. L'enregistreur est visible en Bluetooth.</dd>
+    <dt>Clignotement régulier, une fois par seconde</dt><dd>Enregistrement en cours.</dd>
+    <dt>Allumé sans clignoter pendant 2 secondes</dt><dd>Le message est bien gardé sur la carte.</dd>
+    <dt>Deux éclairs, une pause</dt><dd>Envoi vers Drive en cours. Laisse-le allumé.</dd>
+    <dt>Trois éclairs, une pause</dt><dd>Des messages attendent : réseau absent ou envoi raté. Ils restent sur la carte.</dd>
+    <dt>Clignotement très rapide, sans pause</dt><dd>Problème de carte microSD ou de micro. Éteins, remets bien la carte, puis rallume.</dd>
+  </dl>
+  <h3>Changer les réglages</h3>
+  <ol>
+    <li>Ouvre cette page avec Chrome, sur Android ou sur un ordinateur, et active le Bluetooth.</li>
+    <li>Approche-toi de l'enregistreur allumé, sans enregistrement ni envoi en cours. Sinon, il n'apparaît pas.</li>
+    <li>Appuie sur « Se connecter à l'enregistreur » et choisis « Radio Souvenir ».</li>
+    <li>Tape le code de l'enregistreur pour modifier un réglage : Wi-Fi, mails, envoi ou téléphone.</li>
+    <li>Ferme la page à la fin. Tant qu'elle est connectée, l'envoi attend.</li>
+  </ol>
+  <h3>Un souci ?</h3>
+  <dl>
+    <dt>Il enregistre quand le téléphone est raccroché</dt><dd>Décroche, connecte-toi, puis appuie sur « C'est l'inverse, corriger ».</dd>
+    <dt>Il n'apparaît pas en Bluetooth</dt><dd>Attends la fin de l'enregistrement ou de l'envoi. Sinon, éteins-le et rallume-le.</dd>
+  </dl>
+</details>
 
 <div id="panel" hidden>
   <section aria-live="polite">
@@ -68,6 +109,13 @@ dl { margin: 0; } dt { font-weight: 600; margin-top: .75rem; } dd { margin: 0; c
     <h2>Envoi des messages</h2>
     <label class="check"><input type="radio" name="when" value="after"> Après chaque message, et à l'allumage</label>
     <label class="check"><input type="radio" name="when" value="power"> À l'allumage seulement</label>
+    <div id="gap" hidden>
+      <h3>Attente avant l'envoi</h3>
+      <label class="check"><input type="radio" name="gap" value="3"> 3 secondes</label>
+      <label class="check"><input type="radio" name="gap" value="10"> 10 secondes</label>
+      <label class="check"><input type="radio" name="gap" value="60"> 1 minute</label>
+      <p class="soft">Un nouveau message pendant l'attente la fait repartir. Garde 10 secondes ou plus si les messages se suivent.</p>
+    </div>
     <button id="sendNow" type="button">Envoyer maintenant</button>
     <p id="sendingResult" role="status"></p>
   </section>
@@ -114,23 +162,16 @@ dl { margin: 0; } dt { font-weight: 600; margin-top: .75rem; } dd { margin: 0; c
     <p id="controlNow"></p>
     <button id="controlChange" type="button"></button>
     <button id="controlFix" type="button">C'est l'inverse, corriger</button>
+    <div id="hook" hidden>
+      <h3>Réaction du téléphone</h3>
+      <label class="check"><input type="radio" name="hook" value="400"> Courte : départ 0,3 s, arrêt 0,7 s</label>
+      <label class="check"><input type="radio" name="hook" value="800"> Moyenne : départ 0,6 s, arrêt 1,3 s</label>
+      <label class="check"><input type="radio" name="hook" value="1500"> Longue : départ 1 s, arrêt 2,4 s</label>
+      <p class="soft">Plus elle est longue, mieux elle ignore un faux contact. Si un message se coupe tout seul, choisis plus long.</p>
+    </div>
     <p id="controlResult" role="status"></p>
   </section>
 </div>
-
-<section>
-  <h2>Que veut dire le voyant bleu ?</h2>
-  <dl>
-    <dt>Deux clignotements lents à l'allumage</dt><dd>La carte microSD et le micro répondent.</dd>
-    <dt>Un éclair très court toutes les 5 secondes</dt><dd>Prêt à enregistrer. L'enregistreur est visible en Bluetooth.</dd>
-    <dt>Clignotement régulier, une fois par seconde</dt><dd>Enregistrement en cours.</dd>
-    <dt>Allumé sans clignoter pendant 2 secondes</dt><dd>Le message est bien gardé sur la carte.</dd>
-    <dt>Deux éclairs, une pause</dt><dd>Envoi vers Drive en cours. Laisse-le allumé.</dd>
-    <dt>Trois éclairs, une pause</dt><dd>Des messages attendent : réseau absent ou envoi raté. Ils restent sur la carte.</dd>
-    <dt>Clignotement très rapide, sans pause</dt><dd>Problème de carte microSD ou de micro. Éteins, remets bien la carte, puis rallume.</dd>
-  </dl>
-  <p class="soft">Pendant un enregistrement ou un envoi, l'enregistreur n'apparaît pas en Bluetooth.</p>
-</section>
 </main>
 <script>
 // Same identifiers as bluetooth_panel.cpp.
@@ -196,6 +237,9 @@ function showSettings() {
   $("sending").hidden = $("mail").hidden = status.after === undefined;
   if ($("sending").hidden || changing) return;
   document.querySelector(`[name=when][value=${status.after ? "after" : "power"}]`).checked = true;
+  $("gap").hidden = !status.after || status.gap === undefined;  // older recorder
+  const gap = document.querySelector(`[name=gap][value="${status.gap}"]`);
+  if (gap) gap.checked = true;
   $("sendNow").hidden = !status.wait;
   $("mailCount").textContent = status.mails > 1 ? `${status.mails} adresses reçoivent les messages.`
     : status.mails ? "1 adresse reçoit les messages." : "Aucune adresse ici. Les mails vont à l'adresse réglée dans n8n.";
@@ -214,6 +258,12 @@ async function change(name, value, done) {
 }
 for (const choice of document.getElementsByName("when")) choice.onchange = () =>
   change("send", choice.value, choice.value === "after" ? "Les messages partiront après chaque enregistrement." : "Les messages partiront à l'allumage seulement.");
+
+for (const choice of document.getElementsByName("gap")) choice.onchange = () =>
+  change("gap", choice.value, "Attente avant l'envoi enregistrée.");
+
+for (const choice of document.getElementsByName("hook")) choice.onchange = () =>
+  change("hook", choice.value, "Réaction du téléphone enregistrée.");
 
 $("sendNow").onclick = () => busy($("sendNow"), "Recherche du réseau…", async () => {
   say("");
@@ -279,6 +329,9 @@ function showControl() {
     : "Le bouton BOOT lance et arrête l'enregistrement. Pour utiliser le téléphone, raccroche-le d'abord, puis appuie ci-dessous.";
   if (!$("controlChange").disabled) $("controlChange").textContent = status.sw ? "Utiliser le bouton BOOT" : "Le téléphone est raccroché, l'utiliser";
   $("controlFix").hidden = !status.sw;
+  $("hook").hidden = !status.sw || status.hook === undefined;  // older recorder
+  const chosen = document.querySelector(`[name=hook][value="${status.hook}"]`);
+  if (chosen && !changing) chosen.checked = true;
 }
 
 async function chooseControl(button, useSwitch, doneText) {
@@ -457,6 +510,7 @@ $("show").onchange = () => { $("password").type = $("show").checked ? "text" : "
 function disconnected() {
   if ($("panel").hidden) return;  // the connection attempt reports its own failure
   $("panel").hidden = true;
+  $("guide").open = true;
   hideRecipients();
   $("connect").hidden = false;
   $("notice").textContent = leaving
@@ -503,6 +557,7 @@ $("connect").onclick = () => busy($("connect"), "Connexion…", async () => {
     $("notice").textContent = "";
     $("connect").hidden = true;
     $("panel").hidden = false;
+    $("guide").open = false;  // still one tap away
     poll();
   } catch (error) {
     console.error(error);
