@@ -55,8 +55,39 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
   </section>
 
   <section>
+    <h2><label for="code">Code de l'enregistreur</label></h2>
+    <input id="code" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" aria-describedby="codeHelp">
+    <label class="check"><input id="showCode" type="checkbox"> Afficher le code</label>
+    <p id="codeHelp" class="soft">Il est demandé pour chaque changement.</p>
+    <p id="result" role="status"></p>
+  </section>
+
+  <section id="sending" hidden>
+    <h2>Envoi des messages</h2>
+    <label class="check"><input type="radio" name="when" value="after"> Après chaque message, et à l'allumage</label>
+    <label class="check"><input type="radio" name="when" value="power"> À l'allumage seulement</label>
+    <button id="sendNow" type="button">Envoyer maintenant</button>
+    <p id="sendingResult" role="status"></p>
+  </section>
+
+  <section id="mail" hidden>
+    <h2>Mails</h2>
+    <p id="mailCount"></p>
+    <button id="mailOpen" type="button">Voir et modifier les adresses</button>
+    <div id="mailEdit" hidden>
+      <ul id="mailList"></ul>
+      <form id="mailAdd">
+        <label for="address">Ajouter une adresse</label>
+        <input id="address" type="email" autocomplete="off" maxlength="64" required>
+        <button type="submit" id="mailSave">Ajouter cette adresse</button>
+      </form>
+    </div>
+    <p class="soft">Un mail de bienvenue part une seule fois par nouveau réseau d'envoi, pour confirmer qu'internet marche.</p>
+    <p id="mailResult" role="status"></p>
+  </section>
+
+  <section>
     <h2>Réseaux mémorisés</h2>
-    <p class="soft">Les messages partent après chaque enregistrement, ou à l'allumage, dès que le réseau d'envoi est à portée.</p>
     <p id="none" class="soft" hidden>Aucun réseau. Ajoute le premier ci-dessous.</p>
     <ul id="saved"></ul>
   </section>
@@ -64,9 +95,6 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
   <section>
     <h2>Ajouter un réseau</h2>
     <form id="add">
-      <label for="code">Code de l'enregistreur</label>
-      <input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="8" required aria-describedby="codeHelp">
-      <p id="codeHelp" class="soft">8 lettres et chiffres, propres à cet appareil.</p>
       <button id="scan" type="button">Chercher les réseaux autour</button>
       <div id="near"></div>
       <label for="ssid">Nom du réseau</label>
@@ -76,7 +104,7 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
       <label class="check"><input id="show" type="checkbox"> Afficher le mot de passe</label>
       <button id="save" class="main" type="submit">Enregistrer ce réseau</button>
     </form>
-    <p id="result" role="status"></p>
+    <p id="networkResult" role="status"></p>
   </section>
 
   <section id="control" hidden>
@@ -92,16 +120,26 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
 const uuid = n => `7a1e000${n}-5c0b-4b7e-9d52-3f6a1c8e2b40`;
 const $ = id => document.getElementById(id);
 const REPLIES = {
-  code: "Ce code n'est pas le bon. Vérifie les 8 caractères.",
+  code: "Ce code n'est pas le bon. Vérifie-le et réessaie.",
   bad: "Nom ou mot de passe non valable. Un mot de passe Wi-Fi a de 8 à 63 caractères.",
+  address: "Cette adresse n'est pas valable. Vérifie-la et réessaie.",
+  full: "L'adresse n'est pas enregistrée. Il y a de la place pour 5 adresses au maximum.",
+  loose: "Le contact du téléphone bouge. Raccroche-le bien, attends deux secondes et réessaie.",
   busy: "L'enregistreur est occupé. Réessaie dans quelques secondes.",
 };
-let device, statusValue, networksValue, commandValue;
+let device, statusValue, networksValue, commandValue, recipientsValue;
 let queue = Promise.resolve();
 let leaving = false, status = {}, lists = {}, savedShown = "", nearShown = "";
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
-const say = (text, bad) => { $("result").textContent = text; $("result").className = bad ? "bad" : "ok"; };
+// Each answer shows in the section of the button that was pressed.
+let answerIn = "networkResult";
+const say = (text, bad) => { $(answerIn).textContent = text; $(answerIn).className = bad ? "bad" : "ok"; };
+$("panel").addEventListener("click", event => {
+  const place = event.target.closest("section")?.querySelector("[role=status]")?.id;
+  if (place && place !== "result" && event.target.closest("button, input")) answerIn = place;
+  if (event.target.closest("#saved")) answerIn = "networkResult";
+}, true);
 
 // Bluetooth accepts one operation at a time.
 function inTurn(action) {
@@ -125,23 +163,104 @@ function showStatus() {
   $("wifi").className = { connected: "ok", failed: "bad" }[status.wifi] || "";
   // Bluetooth and the link to Drive do not fit in the memory of the board together.
   const waiting = status.wait === 1 ? "1 message à envoyer" : `${status.wait} messages à envoyer`;
-  const ready = status.due && status.wait > 0 && status.wifi === "connected" && status.net === status.home && !status.rec;
+  const ready = status.due && (status.wait > 0 || status.hello) && status.wifi === "connected" && status.net === status.home && !status.rec;
   const when = ready ? "L'envoi démarre quand tu quittes cette page."
     : !status.home ? "Choisis d'abord un réseau d'envoi."
-    : status.due ? `Envoi dès que ${status.home} est à portée.` : `Envoi au prochain allumage près de ${status.home}.`;
-  $("upload").textContent = status.wait ? `${waiting}. ${when}` : "Tout est envoyé.";
+    : status.due ? `Envoi dès que ${status.home} est à portée.` : `Envoi au prochain allumage près de ${status.home}, ou avec « Envoyer maintenant ».`;
+  $("upload").textContent = status.wait ? `${waiting}. ${when}`
+    : ready ? "Le réglage des mails part quand tu quittes cette page." : "Tout est envoyé.";
   $("leave").hidden = !ready;
   $("problem").textContent = status.err ? `Dernier essai d'envoi : ${status.err}` : "";
   $("last").textContent = status.last ? `Dernier fichier arrivé sur Drive : ${status.last}` : "";
 }
 
+// An older recorder does not know these settings.
+function showSettings() {
+  $("sending").hidden = $("mail").hidden = status.after === undefined;
+  if ($("sending").hidden || changing) return;
+  document.querySelector(`[name=when][value=${status.after ? "after" : "power"}]`).checked = true;
+  $("sendNow").hidden = !status.wait;
+  $("mailCount").textContent = status.mails > 1 ? `${status.mails} adresses reçoivent les messages.`
+    : status.mails ? "1 adresse reçoit les messages." : "Aucune adresse ici. Les mails vont à l'adresse réglée dans n8n.";
+}
+
+// The page shows the choice again as the recorder knows it when a change fails.
+let changing = false;
+async function change(name, value, done) {
+  changing = true;
+  say("");
+  const stored = await send(name, value);
+  if (stored) say(done);
+  changing = false;
+  await refresh().catch(() => {});
+  return stored;
+}
+for (const choice of document.getElementsByName("when")) choice.onchange = () =>
+  change("send", choice.value, choice.value === "after" ? "Les messages partiront après chaque enregistrement." : "Les messages partiront à l'allumage seulement.");
+
+$("sendNow").onclick = () => busy($("sendNow"), "Recherche du réseau…", async () => {
+  say("");
+  if (!await send("sendnow")) return;
+  for (let tries = 0; tries < 25; tries++) {
+    await wait(1000);
+    if (status.wifi === "connected" && status.net === status.home) return $("leave").onclick();
+    if (tries >= 3 && (status.wifi === "away" || status.wifi === "failed")) break;
+  }
+  say(`${status.home || "Le réseau d'envoi"} n'est pas joignable. Les messages restent sur la carte, l'enregistreur réessaie tout seul.`, true);
+});
+
+// Addresses leave the recorder encrypted, and only after a command with the code.
+async function showRecipients() {
+  const value = new Uint8Array((await inTurn(() => recipientsValue.readValue())).buffer);
+  const key = await makeKey(readCode());
+  const text = await crypto.subtle.decrypt({ name: "AES-GCM", iv: value.slice(0, 12) }, key, value.slice(12));
+  const addresses = new TextDecoder().decode(text).split("\n").filter(Boolean);
+  $("mailList").replaceChildren(...addresses.map(address => {
+    const item = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+    label.textContent = address;
+    button.type = "button";
+    button.textContent = "Retirer";
+    button.setAttribute("aria-label", `Retirer ${address}`);
+    button.onclick = () => busy(button, "Retrait…", () => mails("maildel", address, `${address} est retirée.`));
+    item.append(label, button);
+    return item;
+  }));
+  $("mailEdit").hidden = false;
+  $("mailOpen").hidden = true;
+}
+async function mails(name, address, done) {
+  say("");
+  if (!await send(name, address)) return false;
+  try {
+    await showRecipients();
+    say(done);
+  } catch (error) {
+    console.error(error);
+    say("La liste n'a pas pu être lue. Réessaie.", true);
+  }
+  return true;
+}
+function hideRecipients() {
+  $("mailList").replaceChildren();
+  $("mailEdit").hidden = true;
+  $("mailOpen").hidden = false;
+}
+$("mailOpen").onclick = () => busy($("mailOpen"), "Lecture…", () => mails("mails", "", ""));
+$("mailAdd").onsubmit = event => {
+  event.preventDefault();
+  const address = $("address").value.trim();
+  busy($("mailSave"), "Ajout…", async () => {
+    if (await mails("mailadd", address, `${address} est ajoutée.`)) $("address").value = "";
+  });
+};
+
 // An older recorder does not know this setting.
 function showControl() {
   $("control").hidden = status.sw === undefined;
   $("controlNow").textContent = status.sw
-    ? "L'interrupteur lance et arrête l'enregistrement. Le bouton BOOT peut le mettre en pause."
-    : "Le bouton BOOT lance et arrête l'enregistrement. L'interrupteur est ignoré.";
-  if (!$("controlChange").disabled) $("controlChange").textContent = status.sw ? "Utiliser le bouton BOOT" : "Utiliser l'interrupteur";
+    ? `L'enregistrement tourne quand le téléphone est décroché. En ce moment : ${status.up ? "décroché" : "raccroché"}.`
+    : "Le bouton BOOT lance et arrête l'enregistrement. Pour utiliser le téléphone, raccroche-le d'abord, puis appuie ci-dessous.";
+  if (!$("controlChange").disabled) $("controlChange").textContent = status.sw ? "Utiliser le bouton BOOT" : "Le téléphone est raccroché, l'utiliser";
 }
 
 $("controlChange").onclick = async () => {
@@ -149,13 +268,12 @@ $("controlChange").onclick = async () => {
   answer.textContent = "";
   button.disabled = true;
   button.textContent = "Changement…";
+  answerIn = "controlResult";
   const done = await send("control", useSwitch ? "switch" : "boot");
   button.disabled = false;
-  answer.className = done ? "ok" : "bad";
-  answer.textContent = done
-    ? (useSwitch ? "C'est réglé. Bouge l'interrupteur pour lancer un enregistrement." : "C'est réglé. Appuie sur BOOT pour lancer un enregistrement.")
-    : $("result").textContent;
-  if (done) status.sw = useSwitch;
+  if (done) answer.className = "ok";
+  if (done) answer.textContent = (useSwitch ? "C'est réglé. Décroche le téléphone pour enregistrer." : "C'est réglé. Appuie sur BOOT pour lancer un enregistrement.");
+  if (done) status.sw = useSwitch, status.up = false;
   showControl();
 };
 
@@ -203,17 +321,22 @@ async function refresh() {
   status = await readJson(statusValue);
   showStatus();
   showControl();
+  showSettings();
   lists = await readJson(networksValue);
   showLists();
 }
 
 // Same steps as createCommandKey() and onCommand() in bluetooth_panel.cpp.
-async function encrypt(code, text) {
-  const bytes = value => new TextEncoder().encode(value);
+const bytes = value => new TextEncoder().encode(value);
+const readCode = () => $("code").value.replace(/\s/g, "").toLowerCase();
+async function makeKey(code) {
   const base = await crypto.subtle.importKey("raw", bytes(code), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey(
+  return crypto.subtle.deriveKey(
     { name: "PBKDF2", hash: "SHA-256", salt: bytes(status.salt), iterations: 10000 },
-    base, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function encrypt(code, text) {
+  const key = await makeKey(code);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes(text));
   return new Uint8Array([...iv, ...new Uint8Array(sealed)]);
@@ -221,10 +344,10 @@ async function encrypt(code, text) {
 
 // Sends one command and waits for the answer of the recorder.
 async function send(name, ssid = "", password = "") {
-  const code = $("code").value.trim().toLowerCase();
-  if (code.length !== 8) {
+  const code = readCode();
+  if (code.length < 8) {
     $("code").focus();
-    say("Entre d'abord les 8 caractères du code de l'enregistreur.", true);
+    say("Entre d'abord le code de l'enregistreur.", true);
     return false;
   }
   try {
@@ -301,11 +424,13 @@ $("add").onsubmit = event => {
     say(`${ssid} est mémorisé. La connexion n'est pas encore confirmée.`, true);
   });
 };
+$("showCode").onchange = () => { $("code").type = $("showCode").checked ? "text" : "password"; };
 $("show").onchange = () => { $("password").type = $("show").checked ? "text" : "password"; };
 
 function disconnected() {
   if ($("panel").hidden) return;  // the connection attempt reports its own failure
   $("panel").hidden = true;
+  hideRecipients();
   $("connect").hidden = false;
   $("notice").textContent = leaving
     ? "L'envoi commence. L'enregistreur redevient visible en Bluetooth quand il a fini."
@@ -346,6 +471,7 @@ $("connect").onclick = () => busy($("connect"), "Connexion…", async () => {
     statusValue = await service.getCharacteristic(uuid(2));
     networksValue = await service.getCharacteristic(uuid(3));
     commandValue = await service.getCharacteristic(uuid(4));
+    recipientsValue = await service.getCharacteristic(uuid(5)).catch(() => null);  // older recorder
     await refresh();
     $("notice").textContent = "";
     $("connect").hidden = true;
