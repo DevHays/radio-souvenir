@@ -56,7 +56,7 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
 
   <section>
     <h2>Réseaux mémorisés</h2>
-    <p class="soft">Les messages partent quand l'enregistreur s'allume près du réseau d'envoi.</p>
+    <p class="soft">Les messages partent après chaque enregistrement, ou à l'allumage, dès que le réseau d'envoi est à portée.</p>
     <p id="none" class="soft" hidden>Aucun réseau. Ajoute le premier ci-dessous.</p>
     <ul id="saved"></ul>
   </section>
@@ -119,7 +119,7 @@ function showStatus() {
     searching: status.net ? `Connexion à ${status.net}…` : "Recherche d'un réseau connu…",
     failed: status.net ? `Wi-Fi non connecté. ${status.net} : ${status.why}` : `Wi-Fi non connecté : ${status.why}`,
     away: `${status.home} n'est pas à portée. Les messages restent sur la carte.`,
-    off: status.rec ? "Wi-Fi coupé pendant l'enregistrement" : "Wi-Fi en veille jusqu'au prochain allumage",
+    off: status.rec ? "Wi-Fi coupé pendant l'enregistrement" : "Wi-Fi en veille",
   };
   $("wifi").textContent = wifi[status.wifi] || "";
   $("wifi").className = { connected: "ok", failed: "bad" }[status.wifi] || "";
@@ -257,7 +257,7 @@ async function busy(button, text, action) {
 
 async function prefer(button, name) {
   button.disabled = true;
-  if (await send("prefer", name)) say(`Les messages partiront quand l'enregistreur s'allume près de ${name}.`);
+  if (await send("prefer", name)) say(`Les messages partiront dès que ${name} est à portée.`);
   button.disabled = false;
 }
 
