@@ -33,6 +33,8 @@ li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; pad
 li small { display: block; color: var(--ok); }
 li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px solid var(--line); } li button { width: auto; }
 #near { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; } #near button { width: auto; overflow-wrap: anywhere; }
+dl { margin: 0; } dt { font-weight: 600; margin-top: .75rem; } dd { margin: 0; color: var(--soft); }
+#controlFix { margin-top: .75rem; }
 #leave { margin: .5rem 0; }
 </style>
 </head>
@@ -111,9 +113,24 @@ li span { flex: 1 0 100%; overflow-wrap: anywhere; } li + li { border-top: 1px s
     <h2>Commande d'enregistrement</h2>
     <p id="controlNow"></p>
     <button id="controlChange" type="button"></button>
+    <button id="controlFix" type="button">C'est l'inverse, corriger</button>
     <p id="controlResult" role="status"></p>
   </section>
 </div>
+
+<section>
+  <h2>Que veut dire le voyant bleu ?</h2>
+  <dl>
+    <dt>Deux clignotements lents à l'allumage</dt><dd>La carte microSD et le micro répondent.</dd>
+    <dt>Un éclair très court toutes les 5 secondes</dt><dd>Prêt à enregistrer. L'enregistreur est visible en Bluetooth.</dd>
+    <dt>Clignotement régulier, une fois par seconde</dt><dd>Enregistrement en cours.</dd>
+    <dt>Allumé sans clignoter pendant 2 secondes</dt><dd>Le message est bien gardé sur la carte.</dd>
+    <dt>Deux éclairs, une pause</dt><dd>Envoi vers Drive en cours. Laisse-le allumé.</dd>
+    <dt>Trois éclairs, une pause</dt><dd>Des messages attendent : réseau absent ou envoi raté. Ils restent sur la carte.</dd>
+    <dt>Clignotement très rapide, sans pause</dt><dd>Problème de carte microSD ou de micro. Éteins, remets bien la carte, puis rallume.</dd>
+  </dl>
+  <p class="soft">Pendant un enregistrement ou un envoi, l'enregistreur n'apparaît pas en Bluetooth.</p>
+</section>
 </main>
 <script>
 // Same identifiers as bluetooth_panel.cpp.
@@ -261,21 +278,31 @@ function showControl() {
     ? `L'enregistrement tourne quand le téléphone est décroché. En ce moment : ${status.up ? "décroché" : "raccroché"}.`
     : "Le bouton BOOT lance et arrête l'enregistrement. Pour utiliser le téléphone, raccroche-le d'abord, puis appuie ci-dessous.";
   if (!$("controlChange").disabled) $("controlChange").textContent = status.sw ? "Utiliser le bouton BOOT" : "Le téléphone est raccroché, l'utiliser";
+  $("controlFix").hidden = !status.sw;
 }
 
-$("controlChange").onclick = async () => {
-  const useSwitch = !status.sw, button = $("controlChange"), answer = $("controlResult");
+async function chooseControl(button, useSwitch, doneText) {
+  const answer = $("controlResult"), label = button.textContent;
   answer.textContent = "";
-  button.disabled = true;
+  $("controlChange").disabled = $("controlFix").disabled = true;
   button.textContent = "Changement…";
   answerIn = "controlResult";
   const done = await send("control", useSwitch ? "switch" : "boot");
-  button.disabled = false;
-  if (done) answer.className = "ok";
-  if (done) answer.textContent = (useSwitch ? "C'est réglé. Décroche le téléphone pour enregistrer." : "C'est réglé. Appuie sur BOOT pour lancer un enregistrement.");
-  if (done) status.sw = useSwitch, status.up = false;
+  $("controlChange").disabled = $("controlFix").disabled = false;
+  button.textContent = label;
+  if (done) {
+    say(doneText);
+    status.sw = useSwitch;
+    status.up = false;
+  }
   showControl();
-};
+}
+$("controlChange").onclick = () => chooseControl($("controlChange"), !status.sw, status.sw
+  ? "C'est réglé. Appuie sur BOOT pour lancer un enregistrement." : "C'est réglé. Décroche le téléphone pour enregistrer.");
+// The recorder learns the contact while hung up. BOOT first: with the positions
+// swapped, hanging up would start a recording and cut Bluetooth.
+$("controlFix").onclick = () => chooseControl($("controlFix"), false,
+  "Presque fini. Raccroche le téléphone, attends 3 secondes, puis appuie sur le bouton ci-dessus.");
 
 function showLists() {
   const shown = JSON.stringify([lists.saved, status.home]);
